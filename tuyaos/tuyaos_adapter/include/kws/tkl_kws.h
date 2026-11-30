@@ -42,6 +42,14 @@ OPERATE_RET tkl_kws_enable(void);
 
 OPERATE_RET tkl_kws_disable(void);
 
+/* 唤醒词门限 (0,1). 门限在实例创建时生效, 所以改完会重建 KWS 实例
+ * (含模型加载), 重建期间不响应唤醒; 返回 OPRT_OK / OPRT_INVALID_PARM /
+ * OPRT_RESOURCE_NOT_READY. */
+OPERATE_RET tkl_kws_set_threshold(float threshold);
+
+/* 读回当前门限; 未初始化返回 OPRT_RESOURCE_NOT_READY. */
+OPERATE_RET tkl_kws_get_threshold(float *threshold);
+
 OPERATE_RET tkl_kws_deinit(void);
 
 

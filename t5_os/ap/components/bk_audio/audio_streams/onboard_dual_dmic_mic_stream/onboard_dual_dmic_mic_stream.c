@@ -680,7 +680,9 @@ static int _onboard_dual_dmic_mic_process(audio_element_handle_t self, char *in_
             /* write data to multiple audio port */
             /* unblock write, and not check write result */
             //TODO
-            audio_element_multi_output(self, in_buffer, r_size, 0);
+            if (!onboard_mic->ref_mode) {
+                audio_element_multi_output(self, in_buffer, r_size, 0);
+            }
         }
         else
         {

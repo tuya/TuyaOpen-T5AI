@@ -8,6 +8,10 @@
 #include "tkl_gpio.h"
 #include "tkl_semaphore.h"
 #include "tkl_system.h"
+#include "tuya_kconfig.h"
+#if defined(AUDIO_MIC_INPUT_DUAL_DMIC) && (AUDIO_MIC_INPUT_DUAL_DMIC == 1)
+#include "tkl_audio_subsys_t5.h"
+#endif
 #ifdef CONFIG_VOICE_SERVICE
 #include "driver/aud_adc.h"
 #include "driver/aud_dac.h"
@@ -122,6 +126,9 @@ static void __tkl_ai_error_cleanup(void)
     if (g_voice_handle) {
         bk_voice_deinit(g_voice_handle);
     }
+#if defined(AUDIO_MIC_INPUT_DUAL_DMIC) && (AUDIO_MIC_INPUT_DUAL_DMIC == 1)
+    tkl_audio_subsys_t5_deinit();
+#endif
 
     uint32_t level = tkl_system_enter_critical();
 
@@ -167,6 +174,16 @@ OPERATE_RET tkl_ai_init(TKL_AUDIO_CONFIG_T *pconfig, int32_t count)
     os_memset(&voice_cfg, 0, sizeof(voice_cfg_t));
     if (pconfig == NULL)
         return OPRT_INVALID_PARM;
+#if defined(AUDIO_MIC_INPUT_DUAL_DMIC) && (AUDIO_MIC_INPUT_DUAL_DMIC == 1)
+    if (pconfig->card != TKL_AUDIO_TYPE_DUAL || pconfig->sample != TKL_AUDIO_SAMPLE_16K ||
+        pconfig->datebits != TKL_AUDIO_DATABITS_16 || pconfig->channel != TKL_AUDIO_CHANNEL_MONO || !pconfig->enable) {
+        return OPRT_INVALID_PARM;
+    }
+    OPERATE_RET subsys_ret = tkl_audio_subsys_t5_init();
+    if (subsys_ret != OPRT_OK) {
+        return subsys_ret;
+    }
+#endif
     switch (pconfig->sample) {
         case TKL_AUDIO_SAMPLE_8K:
             sample_rate = TKL_AUDIO_SAMPLE_8K;
@@ -211,6 +228,15 @@ OPERATE_RET tkl_ai_init(TKL_AUDIO_CONFIG_T *pconfig, int32_t count)
         onboard_dual_mic_cfg.frame_size = frame_size;
         onboard_dual_mic_cfg.out_block_size = onboard_dual_mic_cfg.frame_size;
         onboard_dual_mic_cfg.adc_cfg.clk_src = AUD_CLK_APLL;
+#if defined(AUDIO_MIC_INPUT_DUAL_DMIC) && (AUDIO_MIC_INPUT_DUAL_DMIC == 1)
+#if defined(AUDIO_SUBSYS_T5_REFERENCE_SOFTWARE) && (AUDIO_SUBSYS_T5_REFERENCE_SOFTWARE == 1)
+        onboard_dual_mic_cfg.ref_mode = 0;
+        onboard_dual_mic_cfg.adc_cfg.chl_num = 1;
+#else
+        onboard_dual_mic_cfg.ref_mode = 1;
+        onboard_dual_mic_cfg.adc_cfg.chl_num = 2;
+#endif
+#endif
         memcpy(&voice_cfg.mic_cfg.onboard_dual_dmic_mic_cfg, &onboard_dual_mic_cfg,
                sizeof(onboard_dual_dmic_mic_stream_cfg_t));
     } else {
@@ -285,6 +311,12 @@ OPERATE_RET tkl_ai_init(TKL_AUDIO_CONFIG_T *pconfig, int32_t count)
         aec_v3_alg_cfg.aec_cfg.drc = 0x0a;
         aec_v3_alg_cfg.aec_cfg.voice_vol = 0x0d;
         aec_v3_alg_cfg.aec_cfg.mode = AEC_MODE_HARDWARE;
+#if defined(AUDIO_MIC_INPUT_DUAL_DMIC) && (AUDIO_MIC_INPUT_DUAL_DMIC == 1)
+        aec_v3_alg_cfg.vad_cfg.vad_enable = 0;
+#if defined(AUDIO_SUBSYS_T5_REFERENCE_SOFTWARE) && (AUDIO_SUBSYS_T5_REFERENCE_SOFTWARE == 1)
+        aec_v3_alg_cfg.aec_cfg.mode = AEC_MODE_SOFTWARE;
+#endif
+#endif
 
         aec_v3_alg_cfg.aec_cfg.dual_perp = DUAL_CH_90_DEGREE; //DUAL_CH_0_DEGREE;
         aec_v3_alg_cfg.aec_cfg.ec_only_output = 1;
@@ -1037,6 +1069,6 @@ OPERATE_RET tkl_ai_detect_get_result(int32_t card, TKL_MEDIA_DETECT_TYPE_E type,
 OPERATE_RET tkl_ai_set_vad_aec_algorithm(aec_vad_process_fun user_process_fun)
 {
     extern bk_err_t aec_v3_algorithm_set_user_process(aec_vad_process_fun user_process_fun);
-    aec_v3_algorithm_set_user_process(user_process_fun);
+    return aec_v3_algorithm_set_user_process(user_process_fun) == BK_OK ? OPRT_OK : OPRT_COM_ERROR;
 }
 #endif
