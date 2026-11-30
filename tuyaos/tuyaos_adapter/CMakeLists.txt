@@ -5,12 +5,16 @@ set(srcs)
 # Export additional SDK options here as platform integrations need them.
 function(tuyaopen_read_config)
     set(CONFIG_ENABLE_TUYAOPEN_OPUS OFF)
+    set(CONFIG_AUDIO_MIC_INPUT_DUAL_DMIC OFF)
     if (DEFINED ENV{BUILD_PARAM_DIR}
         AND NOT "$ENV{BUILD_PARAM_DIR}" STREQUAL "")
         include("$ENV{BUILD_PARAM_DIR}/build_param.cmake")
     endif()
     set(CONFIG_ENABLE_TUYAOPEN_OPUS "${CONFIG_ENABLE_TUYAOPEN_OPUS}" PARENT_SCOPE)
+    set(CONFIG_AUDIO_MIC_INPUT_DUAL_DMIC "${CONFIG_AUDIO_MIC_INPUT_DUAL_DMIC}" PARENT_SCOPE)
 endfunction()
+
+tuyaopen_read_config()
 
 macro(FIND_INCLUDE_DIR result curdir)
     file(GLOB_RECURSE children "${curdir}/*.h")
@@ -33,6 +37,7 @@ set(TUYAOPEN_CORE_PORT_DIR "${CMAKE_CURRENT_LIST_DIR}/../../../../tuyaopen-core/
 set(incs
     "include"
     "src/misc"
+    "src/driver"
     "include/adc"
     "include/atomic"
     "include/bluetooth"
@@ -59,6 +64,8 @@ set(incs
     "include/vad"
     "include/vad/lib"
     "include/wakeup"
+    "include/agc"
+    "include/hpf"
     "include/watchdog"
     "include/wifi"
 
@@ -236,7 +243,15 @@ else()
         )
     endif() # CONFIG_TUYA_TEST_CLI
 
-endif() 
+endif()
+
+if (CONFIG_AUDIO_MIC_INPUT_DUAL_DMIC AND "${CONFIG_CPU_INDEX}" STREQUAL "1")
+    list(REMOVE_ITEM srcs src/driver/tkl_vad.c src/driver/tkl_kws.c)
+    list(APPEND srcs
+        src/driver/tkl_vad_subsys_t5.c
+        src/driver/tkl_kws_subsys_t5.c
+    )
+endif()
 
 if ("$ENV{ARMINO_SOC}" STREQUAL "bk7258")
     set(priv_requires_list bk_common bk_log bk_cli lwip_intf_v2_1 os_source)
@@ -256,7 +271,13 @@ armino_component_register(
 if ("${CONFIG_CPU_INDEX}" STREQUAL "1")
 
 # platform/t5ai/tuyaos/tuyaos_adapter/include/vad/lib/libaudio_subsys.a
-target_link_libraries(${COMPONENT_LIB} INTERFACE "$ENV{ARMINO_PATH}/../../tuyaos/tuyaos_adapter/include/vad/lib/libaudio_subsys.a")
+if (NOT CONFIG_AUDIO_MIC_INPUT_DUAL_DMIC)
+    target_link_libraries(${COMPONENT_LIB} INTERFACE "$ENV{ARMINO_PATH}/../../tuyaos/tuyaos_adapter/include/vad/lib/libaudio_subsys.a")
+else()
+    add_prebuilt_library(tal_audio_subsys_t5
+        "$ENV{ARMINO_PATH}/../../tuyaos/tuyaos_adapter/include/vad/lib/libtal_audio_subsys_t5.a")
+    target_link_libraries(${COMPONENT_LIB} INTERFACE tal_audio_subsys_t5)
+endif()
 
 tuyaopen_read_config()
 # TuyaOpen Opus objects are already included in the SDK libtuyaos.a.
@@ -266,7 +287,9 @@ if (NOT CONFIG_ENABLE_TUYAOPEN_OPUS)
 endif()
 
 # platform/t5ai/tuyaos/tuyaos_adapter/include/kws/libtutuClear/libtutuClear_wakeup_nihaotuya_xiaozhitongxue_heytuya_hituya_20251024_small_model.a
-target_link_libraries(${COMPONENT_LIB} INTERFACE "$ENV{ARMINO_PATH}/../../tuyaos/tuyaos_adapter/include/kws/libtutuClear/libtutuClear_wakeup_nihaotuya_xiaozhitongxue_heytuya_hituya_20251024_small_model.a")
+if (NOT CONFIG_AUDIO_MIC_INPUT_DUAL_DMIC)
+    target_link_libraries(${COMPONENT_LIB} INTERFACE "$ENV{ARMINO_PATH}/../../tuyaos/tuyaos_adapter/include/kws/libtutuClear/libtutuClear_wakeup_nihaotuya_xiaozhitongxue_heytuya_hituya_20251024_small_model.a")
+endif()
 # platform/t5ai/tuyaos/tuyaos_adapter/src/misc/mftest/libtal_mftest.a
 target_link_libraries(${COMPONENT_LIB} INTERFACE "$ENV{ARMINO_PATH}/../../tuyaos/tuyaos_adapter/src/misc/mftest/libtal_mftest.a")
 

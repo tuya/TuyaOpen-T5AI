@@ -812,6 +812,9 @@ static int _aec_v3_algorithm_process(audio_element_handle_t self, char *in_buffe
     if (r_size != in_len)
     {
         BK_LOGE(TAG, "mic_data Waring: r_size=%d, in_len=%d \n", r_size, in_len);
+        if (tuya_vad_aec_process_fun) {
+            return r_size < 0 ? r_size : AEL_IO_FAIL;
+        }
     }
  
     if(aec->dual_ch)
@@ -888,7 +891,11 @@ static int _aec_v3_algorithm_process(audio_element_handle_t self, char *in_buffe
 
         AEC_ALGORITHM_START();
 
+#if defined(AUDIO_MIC_INPUT_DUAL_DMIC) && (AUDIO_MIC_INPUT_DUAL_DMIC == 1)
+        if(aec->dual_ch && !tuya_vad_aec_process_fun)
+#else
         if(aec->dual_ch)
+#endif
         {
             dual_mic_remove_dc_offset(aec->mic_addr, aec->frame_size); // 数字麦双麦会有大的直流偏置，需要先去直流偏置之后再加数字增益
         }
@@ -902,7 +909,9 @@ static int _aec_v3_algorithm_process(audio_element_handle_t self, char *in_buffe
         // add for tuya aec vad
         if (tuya_vad_aec_process_fun)
         {
-            tuya_vad_aec_process_fun(aec->mic_addr, aec->ref_addr, aec->out_addr);
+            if (tuya_vad_aec_process_fun(aec->mic_addr, aec->ref_addr, aec->out_addr) != BK_OK) {
+                return AEL_IO_FAIL;
+            }
         } else {
             aec_proc(aec->aec_ctx, aec->ref_addr, aec->mic_addr, aec->out_addr);
             audio_element_multi_output(self, (char *)aec->out_addr, aec->frame_size, 0);
@@ -1242,6 +1251,7 @@ bk_err_t aec_v3_algorithm_get_config(audio_element_handle_t aec_algorithm, void 
 bk_err_t aec_v3_algorithm_set_user_process(aec_vad_process_fun user_process_fun)
 {
     tuya_vad_aec_process_fun = user_process_fun;
+    return BK_OK;
 }
 // Modified by TUYA Start
 int aec_v3_algorithm_get_vad_state(audio_element_handle_t aec_algorithm)
