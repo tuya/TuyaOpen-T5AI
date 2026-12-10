@@ -5,8 +5,8 @@
 #Name,Offset,Size,Type,Read,Write
 primary_bootloader,         ,   68k,   code,TRUE,FALSE
 primary_tuyaboot,           ,   68k,   code,TRUE,FALSE
-primary_cp_app,             ,   1088k,  code,TRUE,FALSE
-primary_ap_app,             ,   3808k,  code,TRUE,FALSE
+primary_cp_app,             ,   1224k,  code,TRUE,FALSE
+primary_ap_app,             ,   3672k,  code,TRUE,FALSE
 ota,                        ,   2940K,  data,TRUE,TRUE
 ota_mgr,                    ,   8K,     data,TRUE,TRUE
 usr_config,                 ,   8K,     data,TRUE,TRUE

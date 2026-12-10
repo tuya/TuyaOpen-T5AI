@@ -161,7 +161,7 @@ static int ble_hci_data_send_to_controller(uint8_t *buf, uint16_t len)
 
 static void hal_hci_driver_send_to_host(uint8_t *buf, uint16_t len)
 {
-#if CONFIG_BT
+#if 0 /* CONFIG_BT: hal_hci_driver_send_to_host_ext not present in this SDK */
     hal_hci_driver_send_to_host_ext(MULTI_CONTROLLER_VOTE_PRI, buf, len);
 #else
     // bk_ble_hci_send_to_host(buf, len);

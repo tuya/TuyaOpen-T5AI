@@ -88,6 +88,7 @@ CONFIG_USBH_MSC=y
 
 
 # BT & Multimedia
+CONFIG_BT=y
 CONFIG_BT_REUSE_MEDIA_MEMORY=n
 
 

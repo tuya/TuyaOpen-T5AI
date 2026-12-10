@@ -105,6 +105,7 @@ else()
         src/driver/tkl_wired.c
         # src/driver/tkl_hci_1.c
         src/driver/tkl_hci.c
+        src/driver/tkl_bluetooth_classic.c
         src/driver/tkl_video_enc.c
         src/driver/tkl_video_in.c
         src/driver/tkl_cellular.c
