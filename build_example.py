@@ -14,6 +14,7 @@ from tools.util import (
     calc_md5sum, do_subprocess, get_system_name
 )
 from tools.download_toolchain import get_toolchain_package_info
+from tools.build_manifest import generate_t5_build_manifest
 
 
 def clean(build_root, toolchain_folder_path, bash_path):
@@ -353,6 +354,31 @@ def main():
     do_with_compile(root, build_root, user_cmd, target,
                     build_param_path, param_data,
                     toolchain_folder_path, bash_path)
+
+    # Generate standardized artifacts/ and artifacts/build-manifest.json at the
+    # platform adapter layer (non-fatal, keeps upstream t5_os/ untouched).
+    try:
+        tuya_app_build = os.path.join(build_root, "build", target, "tuya_app")
+        partitions_dir = os.path.join(build_root, "projects", "tuya_app", "partitions", target)
+        manifest_path = generate_t5_build_manifest(
+            output_path=param_data["BIN_OUTPUT_DIR"],
+            app_name=param_data["CONFIG_PROJECT_NAME"],
+            version=param_data["CONFIG_PROJECT_VERSION"],
+            chip=target,
+            partition_csv=os.path.join(partitions_dir, "auto_partitions.csv"),
+            ram_regions_csv=os.path.join(partitions_dir, "ram_regions.csv"),
+            cp_build_dir=os.path.join(tuya_app_build, target),
+            ap_build_dir=os.path.join(tuya_app_build, f"{target}_ap"),
+            platform_name=param_data.get("CONFIG_PLATFORM_CHOICE") or "T5AI",
+            product_line="tuyaopen",
+            board=param_data.get("CONFIG_BOARD_CHOICE") or param_data.get("PLATFORM_BOARD") or None,
+            framework=param_data.get("CONFIG_FRAMEWORK_CHOICE") or None,
+            sdk_root=param_data.get("OPEN_ROOT") or None,
+            platform_root=root,
+        )
+        print(f"[T5AI] build-manifest: {manifest_path}")
+    except Exception as exc:
+        print(f"Warning: failed to generate artifacts/build-manifest.json (non-fatal): {exc}")
 
     # TuyaOpen: 打包和复制已由 tuya_package.py 在 make package 阶段完成，此处跳过
     # if not copy_assets(build_root, target, param_data):
