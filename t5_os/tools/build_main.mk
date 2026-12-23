@@ -151,11 +151,12 @@ print_partitions: $(auto_partition_out)
 	@echo ============================================================
 
 ram_partition_script := $(ARMINO_AVDK_DIR)/tools/build_tools/build_process/bk_build_ram_regions.py
-RAM_REGIONS_TABLE := $(PROJECT_DIR)/partitions/$(ARMINO_SOC_NAME)/ram_regions.csv
+TUYA_RAM_TABLE ?= ram_regions.csv
+RAM_REGIONS_TABLE := $(PROJECT_DIR)/partitions/$(ARMINO_SOC_NAME)/$(TUYA_RAM_TABLE)
 ram_regions_out := $(PARTITIONS_DIR)/ram_regions.h
 $(ram_regions_out): $(RAM_REGIONS_TABLE)
 	@mkdir -p $(PARTITIONS_DIR)
-	@python3 $(ram_partition_script)
+	@python3 $(ram_partition_script) "$(RAM_REGIONS_TABLE)"
 
 build_prepare: $(auto_partition_out) print_partitions $(ram_regions_out)
 

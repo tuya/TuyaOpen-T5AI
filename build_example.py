@@ -51,6 +51,7 @@ def set_environment(root, build_param_path, param_data):
     os.environ["TUYA_HEADER_DIR"] = param_data["OPEN_HEADER_DIR"]
     os.environ["TUYA_LIBS_DIR"] = param_data["OPEN_LIBS_DIR"]
     os.environ["TUYA_LIBS"] = param_data["PLATFORM_NEED_LIBS"]
+    os.environ["TUYA_RAM_TABLE"] = "ram_regions_wamr.csv" if param_data.get("CONFIG_ENABLE_WAMR") in (True, "y") else "ram_regions.csv"
     os.environ["TUYA_APP_NAME"] = param_data["CONFIG_PROJECT_NAME"]
     os.environ["TUYA_APP_VERSION"] = param_data["CONFIG_PROJECT_VERSION"]
     # TuyaOpen: 传递输出目录给 tuya_package.py
@@ -300,7 +301,8 @@ def do_with_compile(root, build_root, user_cmd,
     # clean project
     app_target_file = os.path.join(build_root, ".app")
     app_name = param_data["CONFIG_PROJECT_NAME"]
-    if "clean" == user_cmd or need_settarget(app_target_file, app_name):
+    build_target = app_name + ":wamr" if param_data.get("CONFIG_ENABLE_WAMR") in (True, "y") else app_name
+    if "clean" == user_cmd or need_settarget(app_target_file, build_target):
         clean(build_root, toolchain_folder_path, bash_path)
         if "clean" == user_cmd:
             sys.exit(0)
@@ -310,7 +312,7 @@ def do_with_compile(root, build_root, user_cmd,
     sync_board_log_uart(build_root, param_data)
 
     # build project
-    record_target(app_target_file, app_name)
+    record_target(app_target_file, build_target)
     app_ver = param_data["CONFIG_PROJECT_VERSION"]
     if not build(build_root, toolchain_folder_path, bash_path,
                  target, app_name, app_ver):

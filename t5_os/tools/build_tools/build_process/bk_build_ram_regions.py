@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import sys
 from pathlib import Path
 
 from bk_misc import parse_format_size
@@ -41,7 +42,7 @@ def ram_region_partition(partitions_dir: Path, ram_regions_table: Path):
 def main():
     logger.info("Enter Armino Ram Regions Parititons")
     build_partitions_dir = curr_project.project_build_parititons_dir
-    ram_regions_table = curr_project.ram_regions_table
+    ram_regions_table = Path(sys.argv[1]) if len(sys.argv) > 1 else curr_project.ram_regions_table
     ram_region_partition(build_partitions_dir, ram_regions_table)
 
 

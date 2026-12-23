@@ -103,6 +103,13 @@ ARM_MPU_Region_t mpu_regions[] = {
     { ARM_MPU_RBAR(CONFIG_AP_PSRAM_HEAP_ADDR, ARM_MPU_SH_NON, 0, 1, 1),
       ARM_MPU_RLAR(CONFIG_AP_PSRAM_HEAP_ADDR + CONFIG_AP_PSRAM_HEAP_SIZE - 0x20UL, 1) },
 
+#if defined(CONFIG_AP_WAMR_MEMORY_SIZE) && CONFIG_AP_WAMR_MEMORY_SIZE > 0
+    /* Only the WAMR arena is executable in PSRAM. Keep it non-cacheable
+     * for tasks that migrate across cores with non-coherent data caches. */
+    { ARM_MPU_RBAR(CONFIG_AP_WAMR_MEMORY_ADDR, ARM_MPU_SH_NON, 0, 1, 0),
+      ARM_MPU_RLAR(CONFIG_AP_WAMR_MEMORY_ADDR + CONFIG_AP_WAMR_MEMORY_SIZE - 0x20UL, 1) },
+#endif
+
     { ARM_MPU_RBAR(CONFIG_AP_PSRAM_SECTION_ADDR, ARM_MPU_SH_NON, 0, 1, 1),
       ARM_MPU_RLAR(CONFIG_PSRAM_BASE + CONFIG_PSRAM_CAPACITY - 0x20UL, 1) },
     /* MPU region 7 qspi0 */
