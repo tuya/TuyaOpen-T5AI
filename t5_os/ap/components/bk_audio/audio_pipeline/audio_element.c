@@ -89,6 +89,9 @@ struct audio_element
 
     /* Properties */
     volatile bool               is_open;
+    // Modified by TUYA Start
+    bool                        resume_from_pause;
+    // Modified by TUYA End
     audio_element_state_t       state;
 
     events_type_t               events_type;
@@ -172,6 +175,9 @@ static bk_err_t audio_element_msg_sendout(audio_element_handle_t el, audio_event
 
 bk_err_t audio_element_process_init(audio_element_handle_t el)
 {
+    // Modified by TUYA Start
+    el->resume_from_pause = el->state == AEL_STATE_PAUSED;
+    // Modified by TUYA End
     if (el->open == NULL)
     {
         el->is_open = true;
@@ -568,6 +574,13 @@ audio_element_state_t audio_element_get_state(audio_element_handle_t el)
     }
     return BK_FAIL;
 }
+
+// Modified by TUYA Start
+bool audio_element_is_resuming(audio_element_handle_t el)
+{
+    return el && el->state == AEL_STATE_INITIALIZING && el->resume_from_pause;
+}
+// Modified by TUYA End
 
 QueueHandle_t audio_element_get_event_queue(audio_element_handle_t el)
 {

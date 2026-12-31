@@ -489,6 +489,19 @@ audio_port_handle_t audio_element_get_output_port(audio_element_handle_t el);
  */
 audio_element_state_t audio_element_get_state(audio_element_handle_t el);
 
+// Modified by TUYA Start
+/**
+ * @brief      Query from an open callback whether this open resumes PAUSED.
+ *
+ * The current state is already INITIALIZING during open. This query preserves
+ * the preceding state, so private buffered data can be retained on resume and
+ * discarded after stop/wait_for_stop or reset_state starts a new run.
+ *
+ * @return     true only during an open that was entered from PAUSED.
+ */
+bool audio_element_is_resuming(audio_element_handle_t el);
+// Modified by TUYA End
+
 /**
  * @brief      If the element is requesting data from the input audio port, this function forces it to abort.
  *

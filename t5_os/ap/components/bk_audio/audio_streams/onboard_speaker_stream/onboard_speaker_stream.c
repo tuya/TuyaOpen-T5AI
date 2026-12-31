@@ -31,6 +31,10 @@
 #include <driver/dma.h>
 #include <driver/audio_ring_buff.h>
 #include <driver/gpio.h>
+// Modified by TUYA Start
+#include "bk_general_dma.h"
+#include "speaker_dma_reserve.h"
+// Modified by TUYA End
 #include "gpio_driver.h"
 
 
@@ -163,6 +167,14 @@ typedef struct onboard_speaker_stream
     int8_t                  *temp_buff;                     /**< temp buffer addr used to save data written to speaker ring buffer */
     bool                     wr_spk_rb_done;                /**< write one farme data to speaker ring buffer done */
     uint8_t                  valid_frame_count_in_spk_rb;   /**< the count of valid farme data in speaker ring buffer, data playback finish when the count is 0 */
+    // Modified by TUYA Start
+    uint8_t                  dma_frame_num;                /**< DMA capacity in frames; transfer length remains one frame */
+    uint32_t                 pending_bytes;                /**< partial input kept in temp_buff until a full frame or EOF */
+    bool                     input_done;
+    bool                     paused_reserve;
+    bool                     paused_reserve_valid;
+    dma_config_t             dma_config;
+    // Modified by TUYA End
 
     bool                     pa_ctrl_en;                    /**< control pa enable */
     uint16_t                 pa_ctrl_gpio;                  /**< the gpio id of control pa */
@@ -570,15 +582,16 @@ static bk_err_t aud_dac_dma_config(onboard_speaker_stream_t *onboard_spk)
         goto exit;
     }
 
-    /* init two frames ringbuffer */
-    /* the pause address can not is the same as the end address of dma, so add 8 bytes to protect speaker ring buffer. */
     // Modified by TUYA Start
+    /* The DMA transfer length stays one frame regardless of reserve depth. */
+    /* the pause address can not is the same as the end address of dma, so add 8 bytes to protect speaker ring buffer. */
     // onboard_spk->spk_ring_buff = (int8_t *)audio_dma_mem_calloc(2, onboard_spk->frame_size + DMA_CARRY_SPK_RINGBUF_SAFE_INTERVAL/2);
-    onboard_spk->spk_ring_buff = (int8_t *)audio_dma_mem_calloc_on_sram(2, onboard_spk->frame_size + DMA_CARRY_SPK_RINGBUF_SAFE_INTERVAL/2);
-    // Modified by TUYA End
+    uint32_t dma_bytes = onboard_spk->frame_size * onboard_spk->dma_frame_num + DMA_CARRY_SPK_RINGBUF_SAFE_INTERVAL;
+    onboard_spk->spk_ring_buff = (int8_t *)audio_dma_mem_calloc_on_sram(1, dma_bytes);
     AUDIO_MEM_CHECK(TAG, onboard_spk->spk_ring_buff, return BK_FAIL);
-    ring_buffer_init(&onboard_spk->spk_rb, (uint8_t *)onboard_spk->spk_ring_buff, onboard_spk->frame_size * 2 + DMA_CARRY_SPK_RINGBUF_SAFE_INTERVAL, onboard_spk->spk_dma_id, RB_DMA_TYPE_READ);
-    BK_LOGD(TAG, "%s, %d, spk_ring_buff: %p, spk_ring_buff size: %d \n", __func__, __LINE__, onboard_spk->spk_ring_buff, onboard_spk->frame_size * 2 + DMA_CARRY_SPK_RINGBUF_SAFE_INTERVAL);
+    ring_buffer_init(&onboard_spk->spk_rb, (uint8_t *)onboard_spk->spk_ring_buff, dma_bytes, onboard_spk->spk_dma_id, RB_DMA_TYPE_READ);
+    BK_LOGD(TAG, "%s, %d, spk_ring_buff: %p, spk_ring_buff size: %d \n", __func__, __LINE__, onboard_spk->spk_ring_buff, dma_bytes);
+    // Modified by TUYA End
     /* init dma channel */
     os_memset(&dma_config, 0, sizeof(dma_config_t));
     dma_config.mode = DMA_WORK_MODE_REPEAT;
@@ -612,7 +625,11 @@ static bk_err_t aud_dac_dma_config(onboard_speaker_stream_t *onboard_spk)
     dma_config.src.addr_inc_en = DMA_ADDR_INC_ENABLE;
     dma_config.src.addr_loop_en = DMA_ADDR_LOOP_ENABLE;
     dma_config.src.start_addr = (uint32_t)(uintptr_t)onboard_spk->spk_ring_buff;
-    dma_config.src.end_addr = (uint32_t)(uintptr_t)(onboard_spk->spk_ring_buff) + onboard_spk->frame_size * 2 + DMA_CARRY_SPK_RINGBUF_SAFE_INTERVAL;
+    // Modified by TUYA Start
+    dma_config.src.end_addr = (uint32_t)(uintptr_t)(onboard_spk->spk_ring_buff) + dma_bytes;
+    onboard_spk->dma_config = dma_config;
+    onboard_spk->paused_reserve = false;
+    // Modified by TUYA End
     ret = bk_dma_init(onboard_spk->spk_dma_id, &dma_config);
     if (ret != BK_OK)
     {
@@ -636,6 +653,39 @@ exit:
     return BK_FAIL;
 }
 
+// Modified by TUYA Start
+/* A deep-ring restart must not assume that toggling enable preserves/reset the
+ * DMA read pointer. Reinitialize the channel with the original source range;
+ * paused PCM has already been normalized to [0, wp). */
+static bk_err_t aud_dac_dma_restart_reserve(onboard_speaker_stream_t *spk)
+{
+    uint32_t wp = spk->spk_rb.wp;
+    uint32_t capacity = spk->spk_rb.capacity;
+    if (spk->paused_reserve && !spk->paused_reserve_valid)
+        return BK_FAIL;
+    bk_err_t ret = bk_dma_deinit(spk->spk_dma_id);
+    if (ret != BK_OK)
+        return ret;
+    ret = bk_dma_init(spk->spk_dma_id, &spk->dma_config);
+    if (ret != BK_OK)
+        return ret;
+    ret = bk_dma_set_transfer_len(spk->spk_dma_id, spk->frame_size);
+    if (ret != BK_OK)
+        return ret;
+#if CONFIG_SPE
+    bk_dma_set_dest_sec_attr(spk->spk_dma_id, DMA_ATTR_SEC);
+    bk_dma_set_src_sec_attr(spk->spk_dma_id, DMA_ATTR_SEC);
+#endif
+    ring_buffer_init(&spk->spk_rb, (uint8_t *)spk->spk_ring_buff, capacity,
+                     spk->spk_dma_id, RB_DMA_TYPE_READ);
+    spk->spk_rb.wp = wp;
+    dma_set_src_pause_addr(spk->spk_dma_id, (uint32_t)(uintptr_t)spk->spk_ring_buff + wp);
+    bk_dma_register_isr(spk->spk_dma_id, NULL, (void *)aud_dac_dma_finish_isr);
+    bk_dma_enable_finish_interrupt(spk->spk_dma_id);
+    return BK_OK;
+}
+// Modified by TUYA End
+
 static bk_err_t _onboard_speaker_open(audio_element_handle_t self)
 {
     BK_LOGD(TAG, "[%s] _onboard_speaker_open \n", audio_element_get_tag(self));
@@ -647,6 +697,21 @@ static bk_err_t _onboard_speaker_open(audio_element_handle_t self)
     {
         return BK_OK;
     }
+    // Modified by TUYA Start
+    if (onboard_spk->dma_frame_num > 2) {
+        /* A paused element is already closed: stop/wait/reset need not call
+         * close again. Only a genuine pause/resume may reuse its old PCM/EOF. */
+        if (!audio_element_is_resuming(self)) {
+            onboard_spk->paused_reserve = false;
+            onboard_spk->paused_reserve_valid = false;
+            onboard_spk->pending_bytes = 0;
+            onboard_spk->input_done = false;
+            ring_buffer_clear(&onboard_spk->spk_rb);
+        }
+        if (aud_dac_dma_restart_reserve(onboard_spk) != BK_OK)
+            return BK_FAIL;
+    }
+    // Modified by TUYA End
 
 #if CONFIG_ADK_ONBOARD_SPEAKER_STREAM_SUPPORT_MULTIPLE_SOURCE
     if (audio_element_get_multi_input_max_port_num(self) > 0)
@@ -690,16 +755,26 @@ static bk_err_t _onboard_speaker_open(audio_element_handle_t self)
         }
     }
 
-    free_size = ring_buffer_get_free_size(&gl_onboard_speaker->spk_rb);
+    // Modified by TUYA Start
+    /* A resumed reserve already contains the exact unread PCM. Do not append
+     * startup silence or infer a free region using a disabled DMA pointer. */
+    free_size = onboard_spk->paused_reserve ? 0 :
+                ring_buffer_get_free_size(&gl_onboard_speaker->spk_rb);
     if (free_size)
     {
-        uint8_t *temp_data = (uint8_t *)audio_malloc(free_size - DMA_CARRY_SPK_RINGBUF_SAFE_INTERVAL);
+        /* Start with the original two silent frames, not an entire deep ring.
+         * The reserve is filled with real PCM by the speaker task. */
+        uint32_t initial_bytes = free_size - DMA_CARRY_SPK_RINGBUF_SAFE_INTERVAL;
+        if (initial_bytes > onboard_spk->frame_size * 2)
+            initial_bytes = onboard_spk->frame_size * 2;
+        uint8_t *temp_data = (uint8_t *)audio_malloc(initial_bytes);
         AUDIO_MEM_CHECK(TAG, temp_data, return BK_FAIL);
-        os_memset(temp_data, 0x00, free_size - DMA_CARRY_SPK_RINGBUF_SAFE_INTERVAL);
-        ring_buffer_write(&gl_onboard_speaker->spk_rb, temp_data, free_size - DMA_CARRY_SPK_RINGBUF_SAFE_INTERVAL);
+        os_memset(temp_data, 0x00, initial_bytes);
+        ring_buffer_write(&gl_onboard_speaker->spk_rb, temp_data, initial_bytes);
         audio_free(temp_data);
         temp_data = NULL;
     }
+    // Modified by TUYA End
 
     bk_err_t ret = bk_dma_start(onboard_spk->spk_dma_id);
     if (ret != BK_OK)
@@ -721,6 +796,9 @@ static bk_err_t _onboard_speaker_open(audio_element_handle_t self)
     }
 
     onboard_spk->is_open = true;
+    // Modified by TUYA Start
+    onboard_spk->paused_reserve = false;
+    // Modified by TUYA End
     onboard_spk->pool_can_read = true;
     onboard_spk->valid_frame_count_in_spk_rb = 2;
 
@@ -907,9 +985,79 @@ static bk_err_t _update_dac_config(audio_element_handle_t onboard_speaker_stream
 }
 #endif
 
+// Modified by TUYA Start
+/* Hardware-reference, single-input path. DMA occupancy is authoritative:
+ * interrupts may coalesce during a flash erase, so one semaphore token cannot
+ * mean exactly one frame to refill. Process at most one frame per invocation
+ * so the audio-element task can handle stop/pause between catch-up frames. */
+static int _onboard_speaker_process_reserve(audio_element_handle_t self, char *in_buffer, int in_len)
+{
+    onboard_speaker_stream_t *spk = (onboard_speaker_stream_t *)audio_element_getdata(self);
+    uint32_t fill = ring_buffer_get_fill_size(&spk->spk_rb);
+    uint32_t free_bytes = spk->spk_rb.capacity - fill;
+
+    if (spk->input_done && spk->pending_bytes == 0) {
+        if (fill == 0)
+            return AEL_IO_DONE;
+        rtos_get_semaphore(&spk->can_process, 20);
+        return in_len;
+    }
+    if (free_bytes < spk->frame_size + DMA_CARRY_SPK_RINGBUF_SAFE_INTERVAL) {
+        rtos_get_semaphore(&spk->can_process, 20);
+        return in_len;
+    }
+
+    if (spk->pending_bytes < spk->frame_size && !spk->input_done) {
+        /* raw_write currently has only one frame. Give its producer time to
+         * wake and refill; a nonblocking miss must not fill the whole reserve
+         * with silence. Round up to at least one RTOS tick. */
+        audio_element_set_input_timeout(self, (2 + portTICK_PERIOD_MS - 1) / portTICK_PERIOD_MS);
+        int got = audio_element_input(self, (char *)spk->temp_buff + spk->pending_bytes,
+                                      spk->frame_size - spk->pending_bytes);
+        if (got > 0) {
+            spk->pending_bytes += got;
+        } else if (got == AEL_IO_DONE || got == AEL_IO_OK) {
+            spk->input_done = true;
+            if (spk->pending_bytes) {
+                os_memset(spk->temp_buff + spk->pending_bytes, 0,
+                          spk->frame_size - spk->pending_bytes);
+                spk->pending_bytes = spk->frame_size;
+            }
+        } else if (got == AEL_IO_TIMEOUT) {
+            /* Preserve partial PCM. Only bridge imminent starvation with a
+             * single silent frame; do not enqueue hundreds of ms of zeros. */
+            if (ring_buffer_get_fill_size(&spk->spk_rb) < spk->frame_size) {
+                os_memset(in_buffer, 0, spk->frame_size);
+                if (ring_buffer_write(&spk->spk_rb, (uint8_t *)in_buffer, spk->frame_size) == spk->frame_size) {
+                    spk->wr_spk_rb_done = true;
+                    audio_element_multi_output(self, in_buffer, spk->frame_size, 0);
+                }
+            }
+            return in_len;
+        } else {
+            return got;
+        }
+    }
+
+    if (spk->pending_bytes == spk->frame_size) {
+        if (ring_buffer_write(&spk->spk_rb, (uint8_t *)spk->temp_buff, spk->frame_size) == spk->frame_size) {
+            spk->wr_spk_rb_done = true;
+            audio_element_multi_output(self, (char *)spk->temp_buff, spk->frame_size, 0);
+            ONBOARD_SPK_DATA_COUNT_ADD_SIZE(spk->frame_size);
+            spk->pending_bytes = 0;
+        }
+    }
+    return in_len;
+}
+// Modified by TUYA End
+
 static int _onboard_speaker_process(audio_element_handle_t self, char *in_buffer, int in_len)
 {
     onboard_speaker_stream_t *onboard_spk = (onboard_speaker_stream_t *)audio_element_getdata(self);
+    // Modified by TUYA Start
+    if (onboard_spk->dma_frame_num > 2)
+        return _onboard_speaker_process_reserve(self, in_buffer, in_len);
+    // Modified by TUYA End
     bool read_data_valid_flag = true;
 
     AUD_ONBOARD_SPK_PROCESS_START();
@@ -1220,6 +1368,30 @@ static bk_err_t _onboard_speaker_close(audio_element_handle_t self)
         return BK_FAIL;
     }
 
+    // Modified by TUYA Start
+    if (onboard_spk->dma_frame_num > 2) {
+        onboard_spk->paused_reserve = audio_element_get_state(self) == AEL_STATE_PAUSED;
+        onboard_spk->paused_reserve_valid = false;
+        if (onboard_spk->paused_reserve) {
+            /* Read hardware directly after stopping: ring_buffer_get_fill_size
+             * substitutes rp=0 while DMA is disabled, which corrupts wrapped
+             * reserves if used to decide where startup zeros can be written. */
+            uint32_t read_offset = dma_get_src_read_addr(onboard_spk->spk_dma_id) -
+                                   (uint32_t)(uintptr_t)onboard_spk->spk_ring_buff;
+            uint32_t unread = 0;
+            if (speaker_dma_normalize((uint8_t *)onboard_spk->spk_ring_buff,
+                                      onboard_spk->spk_rb.capacity, read_offset,
+                                      onboard_spk->spk_rb.wp, &unread) == 0) {
+                onboard_spk->spk_rb.rp = 0;
+                onboard_spk->spk_rb.wp = unread;
+                onboard_spk->paused_reserve_valid = true;
+            } else {
+                BK_LOGE(TAG, "invalid paused DMA reserve, refuse resume\n");
+            }
+        }
+    }
+    // Modified by TUYA End
+
     pa_ctrl_en(onboard_spk, false, false);
 
     ret = bk_aud_dac_stop();
@@ -1233,6 +1405,14 @@ static bk_err_t _onboard_speaker_close(audio_element_handle_t self)
     onboard_spk->pool_can_read = false;
     onboard_spk->wr_spk_rb_done = false;
     onboard_spk->valid_frame_count_in_spk_rb = 0;
+    // Modified by TUYA Start
+    if (audio_element_get_state(self) != AEL_STATE_PAUSED) {
+        onboard_spk->pending_bytes = 0;
+        onboard_spk->input_done = false;
+        if (onboard_spk->dma_frame_num > 2)
+            ring_buffer_clear(&onboard_spk->spk_rb);
+    }
+    // Modified by TUYA End
 
     return BK_OK;
 }
@@ -1317,6 +1497,13 @@ audio_element_handle_t onboard_speaker_stream_init(onboard_speaker_stream_cfg_t 
     gl_onboard_speaker->bits = config->bits;
     gl_onboard_speaker->clk_src = config->clk_src;
     gl_onboard_speaker->frame_size = config->frame_size;
+    // Modified by TUYA Start
+    gl_onboard_speaker->dma_frame_num = 2;
+    if (config->dma_frame_num > 2 && config->dma_frame_num <= 16 &&
+        config->multi_in_port_num == 0 && config->pool_length == 0) {
+        gl_onboard_speaker->dma_frame_num = config->dma_frame_num;
+    }
+    // Modified by TUYA End
     gl_onboard_speaker->pool_length = config->pool_length;
     gl_onboard_speaker->pool_play_thold = config->pool_play_thold;
     gl_onboard_speaker->pool_pause_thold = config->pool_pause_thold;

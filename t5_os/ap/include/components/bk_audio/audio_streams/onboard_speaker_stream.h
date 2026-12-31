@@ -61,6 +61,9 @@ typedef struct
     int                     task_stack;         /*!< Task stack size */
     int                     task_core;          /*!< Task running in core (0 or 1) */
     int                     task_prio;          /*!< Task priority (based on freeRTOS priority) */
+    // Modified by TUYA Start
+    uint8_t                 dma_frame_num;      /*!< 0/2: legacy; 3..16: SRAM reserve, single input/no pool, hardware AEC reference only */
+    // Modified by TUYA End
 } onboard_speaker_stream_cfg_t;
 
 /* Audio port state notify callback function */
@@ -103,6 +106,9 @@ typedef struct audio_port_info
         .pool_length = 0,                                      \
         .pool_play_thold = 0,                                  \
         .pool_pause_thold = 0,                                 \
+        /* Modified by TUYA Start */                           \
+        .dma_frame_num = 2,                                    \
+        /* Modified by TUYA End */                             \
         .pa_ctrl_en = false,                                   \
         .pa_ctrl_gpio = 0,                                     \
         .pa_on_level = 0,                                      \

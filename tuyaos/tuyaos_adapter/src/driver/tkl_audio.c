@@ -425,6 +425,19 @@ OPERATE_RET tkl_ai_init(TKL_AUDIO_CONFIG_T *pconfig, int32_t count)
         onboard_spk_cfg.frame_size = frame_size;
         onboard_spk_cfg.task_stack = 4096;
 
+        // Modified by TUYA Start
+        /* Keep 20 ms DMA interrupts, but buffer enough PCM in SRAM to bridge
+         * synchronous NOR erases while AP instruction fetch is stalled.
+         * Single-mic hardware AEC samples the actual DAC on ADC R; software
+         * reference and other speaker modes retain their original latency. */
+        if (pconfig->card == TKL_AUDIO_TYPE_BOARD && voice_cfg.aec_en &&
+            voice_cfg.aec_cfg.aec_alg_cfg.aec_cfg.mode == AEC_MODE_HARDWARE &&
+            !voice_cfg.aec_cfg.aec_alg_cfg.dual_ch &&
+            onboard_spk_cfg.multi_in_port_num == 0 && onboard_spk_cfg.pool_length == 0) {
+            onboard_spk_cfg.dma_frame_num = 16;
+        }
+        // Modified by TUYA End
+
         // voice_cfg.spk_cfg.onboard_spk_cfg = onboard_spk_cfg;
         if (voice_cfg.aec_en) {
             onboard_spk_cfg.multi_out_port_num = 1;
